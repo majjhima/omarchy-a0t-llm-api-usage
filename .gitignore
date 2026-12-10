@@ -1,0 +1,13 @@
+# Dependencies and local test/tooling output
+node_modules/
+coverage/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Local secrets (never commit)
+.env
+.env.*
+
+# Note: dist/ and Model.js are intentionally committed so `omarchy plugin add`
+# works directly from git without requiring a build step or node_modules.

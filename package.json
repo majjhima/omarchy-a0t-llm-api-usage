@@ -1,0 +1,28 @@
+{
+  "name": "omarchy-a0t-llm-api-usage",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Omarchy shell bar widget for tracking Agent Zero Token (A0T) LLM API credits, quota multiplier, wallet staking, and leaderboard rank.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/emit-qml-model.mjs",
+    "clean": "rm -rf dist Model.js coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "qmllint": "bash scripts/qmllint.sh",
+    "preview": "bash scripts/preview.sh",
+    "format": "biome format --write .",
+    "test": "vitest run",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "dev:install": "pnpm check && bash -c 'set -euo pipefail; PLUGIN_DIR=\"$HOME/.config/omarchy/plugins/io.github.majjhima.a0t-llm-api-usage\"; rm -rf \"$PLUGIN_DIR\"; mkdir -p \"$PLUGIN_DIR/dist\" \"$PLUGIN_DIR/i18n\"; cp manifest.json A0tIcon.qml BarWidget.qml PopupContent.qml PlainText.qml Model.js preview.png README.md LICENSE \"$PLUGIN_DIR/\"; cp dist/model.mjs dist/fetch-a0t.mjs \"$PLUGIN_DIR/dist/\"; cp i18n/*.json \"$PLUGIN_DIR/i18n/\"; omarchy plugin validate \"$PLUGIN_DIR\"; omarchy-shell shell rescanPlugins'",
+    "dev:uninstall": "bash -c 'set -euo pipefail; omarchy plugin disable io.github.majjhima.a0t-llm-api-usage 2>/dev/null || true; rm -rf \"$HOME/.config/omarchy/plugins/io.github.majjhima.a0t-llm-api-usage\"; omarchy-shell shell rescanPlugins'"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.28.0"
+}

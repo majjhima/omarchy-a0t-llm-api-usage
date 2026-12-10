@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.majjhima.a0t-llm-api-usage",
+  "name": "A0T LLM API Usage",
+  "version": "1.0.0",
+  "author": "majjhima",
+  "license": "MIT",
+  "repository": "https://github.com/majjhima/omarchy-a0t-llm-api-usage",
+  "description": "Tracks Agent Zero Token (A0T) LLM API credits, quota multiplier, wallet staking, and leaderboard rank in the Omarchy status bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "A0T API Usage",
+    "description": "Agent Zero API credits, global quota multiplier, multi-key breakdown, wallet staking, and leaderboard.",
+    "category": "AI",
+    "aliases": ["a0t", "agent-zero", "a0t-usage", "llm-api-usage"],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
