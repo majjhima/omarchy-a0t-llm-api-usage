@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.majjhima.a0t-llm-api-usage",
   "name": "A0T LLM API Usage",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "majjhima",
   "license": "MIT",
   "repository": "https://github.com/majjhima/omarchy-a0t-llm-api-usage",

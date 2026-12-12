@@ -1,6 +1,6 @@
 {
   "name": "omarchy-a0t-llm-api-usage",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Omarchy shell bar widget for tracking Agent Zero Token (A0T) LLM API credits, quota multiplier, wallet staking, and leaderboard rank.",
   "license": "MIT",
