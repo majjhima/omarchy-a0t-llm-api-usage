@@ -54,7 +54,7 @@ All user-configurable options live in a single mode-`0600` JSON file at `${XDG_C
 - Holds `wallet_address`, `api_base_url`, `api_keys` (plain strings or `{ id, label, key }` objects, up to 12 keys), and display/polling options (`show_key_balance`, `show_bar_balance`, `show_bar_percent`, `show_bar_multiplier`, `refresh_interval_sec`, `auto_refresh`, `warn_percent`, `urgent_percent`).
 - Created atomically (`flag: "wx"`, mode `0600`) with clear placeholders (`0x0000…`, `REPLACE_WITH_YOUR_A0T_API_KEY`, `OPTIONAL_SECOND_A0T_API_KEY`, `OPTIONAL_THIRD_A0T_API_KEY`) when clicking **"Open config in editor"** (`node dist/fetch-a0t.mjs --init-config && omarchy-launch-editor <configPath>`). Placeholder values are ignored cleanly without triggering 401 errors.
 - Watched via `FileView { watchChanges: true; preload: false }` so saving edits in the editor triggers an automatic refresh without loading secret text into QML memory.
-- Surfaces a `chmod 600` warning if `config.json` contains real API keys and is readable by group/others (`mode & 0o077 !== 0`).
+- Verifies config directory and `config.json` ownership, file type (`O_NOFOLLOW` + `fstatSync` regular file check, no symlinks), size (`<= 64 KiB`), and private permissions (`(mode & 0o7077) === 0`, i.e. `0600`/`0400`) on the opened descriptor before reading any bytes; rejects unsafe files fail-closed with a warning (e.g. `chmod 600`), while `--init-config` safely repairs owned read-open files (`0644`/`0444`) via `fchmodSync` without overwriting contents.
 
 ## Tech Stack
 
@@ -158,12 +158,13 @@ omarchy-a0t-llm-api-usage/
   - Explicit HTTPS host allowlist: `api.agent-zero.ai` and `tapi.agent-zero.ai` on port `443`, no userinfo/query/fragment.
   - Zero redirect following (manual `node:https` request rejects any `3xx` status so `Authorization: Bearer` headers can never be forwarded).
   - Hard bounds: `10_000ms` per-request timeout, `256 KiB` max response body, bounded array/string lengths.
+  - Pre-read config verification: verifies directory (`lstatSync`) and `config.json` (`O_RDONLY | O_NOFOLLOW | O_NONBLOCK` + `fstatSync`) ownership, regular-file type, `64 KiB` size cap, and private permissions (`(mode & 0o7077) === 0`) before reading any credential bytes, failing closed on unsafe files.
   - Secret redaction: API key values never appear in stdout, stderr, JSON output, or error strings.
 
 ## Testing Strategy
 
 1. **Model & UI safety tests (`tests/model.test.ts`, Vitest):** icon-only default & opt-in bar metric combinations, quota math, reset countdown extrapolation, key selection, config normalization, cap summaries, rank bands, severity thresholds, and markup neutralization.
-2. **Fetcher unit tests (`tests/fetch-a0t.test.ts`, Vitest):** host allowlist, mode-`0600` `config.json` bootstrap without overwrite, placeholder filtering, plain-string and object `api_keys`, auto-labeling & duplicate disambiguation, `chmod 600` permission warnings, secret redaction, and degraded-mode handling.
+2. **Fetcher unit tests (`tests/fetch-a0t.test.ts`, Vitest):** host allowlist, mode-`0600` `config.json` bootstrap without overwrite and safe permission repair, pre-read ownership/symlink/type/mode/size rejection (fail-closed without loading keys), placeholder filtering, plain-string and object `api_keys`, auto-labeling & duplicate disambiguation, secret redaction, and degraded-mode handling.
 3. **Localization parity tests (`tests/i18n.test.ts`, Vitest):** verifies all `i18n/*.json` catalogs share identical keys, non-empty values, and matching `%1`–`%4` placeholder slots with `en.json`.
 4. **Static, visual & live runtime verification:** `pnpm check`, `pnpm qmllint`, `pnpm dev:install` (`omarchy plugin validate` + `omarchy-shell shell rescanPlugins`), and `omarchy agent look plugin`.
 

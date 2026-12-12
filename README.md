@@ -74,7 +74,7 @@ Key labels are generated automatically from each key's live status (`Primary` fo
 }
 ```
 
-If `config.json` contains real API keys and is readable by group or others, the popup displays a `chmod 600` warning.
+Before reading `config.json`, the helper verifies that both the config directory and `config.json` are non-symlinks owned by your user with private permissions (`0600` or `0400` for `config.json`, non-group/world-writable for the directory). Unsafe or overly open files are rejected before loading credentials, and the popup displays a warning (such as `chmod 600`). Clicking **Open config in editor** (`--init-config`) also safely repairs owned `0644`/`0444` permissions back to `0600`/`0400` without overwriting your file.
 
 ### API Key Scoping
 

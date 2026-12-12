@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readSync, writeFileSync, } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,6 +11,8 @@ const CONFIG_FILE_NAME = "config.json";
 const USER_AGENT = "omarchy-a0t-llm-api-usage/1.0.0";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_BYTES = 256 * 1024;
+const MAX_CONFIG_BYTES = 64 * 1024;
+const OPEN_READ_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
 const MAX_KEYS = 12;
 const ZERO_WALLET = "0x0000000000000000000000000000000000000000";
 const PLACEHOLDER_KEY_RE = /^(none|replace_with_|optional_|your_)/i;
@@ -79,49 +81,194 @@ export function resolveConfigDir(env = process.env, home = homedir()) {
     const base = xdg || join(home, ".config");
     return join(base, PLUGIN_CONFIG_DIR_NAME);
 }
+function getCurrentUid() {
+    if (typeof process.geteuid === "function")
+        return process.geteuid();
+    if (typeof process.getuid === "function")
+        return process.getuid();
+    return null;
+}
+function formatOctalMode(mode) {
+    return (mode & 0o7777).toString(8).padStart(4, "0");
+}
+export function validateConfigDirStat(dirStat, currentUid = getCurrentUid()) {
+    if (dirStat.isSymbolicLink()) {
+        return "config directory must not be a symlink";
+    }
+    if (!dirStat.isDirectory()) {
+        return "config directory path is not a directory";
+    }
+    if (currentUid !== null && dirStat.uid !== currentUid) {
+        return "config directory must be owned by the current user";
+    }
+    if ((dirStat.mode & 0o022) !== 0) {
+        return `config directory permissions are too open (${formatOctalMode(dirStat.mode)}); run chmod 700 on it`;
+    }
+    return null;
+}
+export function validateConfigFileStat(fileStat, currentUid = getCurrentUid()) {
+    if (!fileStat.isFile()) {
+        return "must be a regular file";
+    }
+    if (currentUid !== null && fileStat.uid !== currentUid) {
+        return "file must be owned by the current user";
+    }
+    if ((fileStat.mode & 0o7077) !== 0) {
+        return `permissions are too open (${formatOctalMode(fileStat.mode)}); run chmod 600 on it`;
+    }
+    if (fileStat.size > MAX_CONFIG_BYTES) {
+        return "file exceeds maximum allowed size";
+    }
+    return null;
+}
+function defaultEmptyLoadedConfig(warnings) {
+    return {
+        config: defaultPluginConfig(),
+        apiBaseUrl: DEFAULT_API_BASE,
+        walletAddress: "",
+        keys: [],
+        warnings,
+    };
+}
 export function ensureConfigFile(configDir = resolveConfigDir()) {
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    const filePath = join(configDir, CONFIG_FILE_NAME);
+    const resolvedDir = resolve(configDir);
+    const currentUid = getCurrentUid();
+    let dirStat;
+    try {
+        dirStat = lstatSync(resolvedDir);
+    }
+    catch (err) {
+        const code = err?.code;
+        if (code !== "ENOENT")
+            throw err;
+        mkdirSync(resolvedDir, { recursive: true, mode: 0o700 });
+        dirStat = lstatSync(resolvedDir);
+    }
+    const dirErr = validateConfigDirStat(dirStat, currentUid);
+    if (dirErr) {
+        throw new Error(`Refused ${dirErr}.`);
+    }
+    const filePath = join(resolvedDir, CONFIG_FILE_NAME);
     try {
         writeFileSync(filePath, `${JSON.stringify(CONFIG_TEMPLATE, null, 2)}\n`, {
             encoding: "utf8",
             mode: 0o600,
             flag: "wx",
         });
+        return filePath;
     }
     catch (err) {
         const code = err?.code;
         if (code !== "EEXIST")
             throw err;
     }
-    return filePath;
-}
-function checkPrivateFileMode(filePath, warnings) {
+    let fd;
     try {
-        const mode = statSync(filePath).mode & 0o777;
-        if ((mode & 0o077) !== 0) {
-            warnings.push(`${CONFIG_FILE_NAME} contains API keys and is readable by group/others; run chmod 600 on it.`);
+        fd = openSync(filePath, OPEN_READ_FLAGS);
+    }
+    catch (err) {
+        const code = err?.code;
+        if (code === "ELOOP" || code === "EMLINK") {
+            throw new Error(`Refused ${CONFIG_FILE_NAME}: file must not be a symlink.`);
+        }
+        throw err;
+    }
+    try {
+        const st = fstatSync(fd);
+        if (!st.isFile()) {
+            throw new Error(`Refused ${CONFIG_FILE_NAME}: must be a regular file.`);
+        }
+        if (currentUid !== null && st.uid !== currentUid) {
+            throw new Error(`Refused ${CONFIG_FILE_NAME}: file must be owned by the current user.`);
+        }
+        if ((st.mode & 0o7022) !== 0) {
+            throw new Error(`Refused ${CONFIG_FILE_NAME}: permissions are too open (${formatOctalMode(st.mode)}); run chmod 600 on it.`);
+        }
+        if ((st.mode & 0o055) !== 0) {
+            const targetMode = (st.mode & 0o600) === 0o400 ? 0o400 : 0o600;
+            fchmodSync(fd, targetMode);
         }
     }
+    finally {
+        closeSync(fd);
+    }
+    return filePath;
+}
+function readPrivateConfigFile(configDir, warnings) {
+    const resolvedDir = resolve(configDir);
+    const currentUid = getCurrentUid();
+    let dirStat;
+    try {
+        dirStat = lstatSync(resolvedDir);
+    }
+    catch (err) {
+        const code = err?.code;
+        if (code === "ENOENT")
+            return null;
+        warnings.push(`Could not verify ${CONFIG_FILE_NAME} directory; ignoring file.`);
+        return null;
+    }
+    const dirErr = validateConfigDirStat(dirStat, currentUid);
+    if (dirErr) {
+        warnings.push(`Refused ${CONFIG_FILE_NAME}: ${dirErr}.`);
+        return null;
+    }
+    const filePath = join(resolvedDir, CONFIG_FILE_NAME);
+    let fd;
+    try {
+        fd = openSync(filePath, OPEN_READ_FLAGS);
+    }
+    catch (err) {
+        const code = err?.code;
+        if (code === "ENOENT")
+            return null;
+        if (code === "ELOOP" || code === "EMLINK") {
+            warnings.push(`Refused ${CONFIG_FILE_NAME}: file must not be a symlink.`);
+        }
+        else if (code === "EACCES" || code === "EPERM") {
+            warnings.push(`Refused ${CONFIG_FILE_NAME}: permission denied.`);
+        }
+        else {
+            warnings.push(`Refused ${CONFIG_FILE_NAME}: could not open regular private file.`);
+        }
+        return null;
+    }
+    try {
+        const st = fstatSync(fd);
+        const fileErr = validateConfigFileStat(st, currentUid);
+        if (fileErr) {
+            warnings.push(`Refused ${CONFIG_FILE_NAME}: ${fileErr}.`);
+            return null;
+        }
+        const chunks = [];
+        let totalBytes = 0;
+        const chunkBuf = Buffer.allocUnsafe(8192);
+        while (true) {
+            const bytesRead = readSync(fd, chunkBuf, 0, chunkBuf.length, null);
+            if (bytesRead === 0)
+                break;
+            totalBytes += bytesRead;
+            if (totalBytes > MAX_CONFIG_BYTES) {
+                warnings.push(`Refused ${CONFIG_FILE_NAME}: file exceeds maximum allowed size.`);
+                return null;
+            }
+            chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
+        }
+        return Buffer.concat(chunks, totalBytes).toString("utf8");
+    }
     catch {
-        // ignore stat failure
+        warnings.push(`Could not safely read ${CONFIG_FILE_NAME}.`);
+        return null;
+    }
+    finally {
+        closeSync(fd);
     }
 }
 export function loadConfigFile(configDir = resolveConfigDir()) {
     const warnings = [];
-    const filePath = join(configDir, CONFIG_FILE_NAME);
-    let raw;
-    try {
-        raw = readFileSync(filePath, "utf8");
-    }
-    catch {
-        return {
-            config: defaultPluginConfig(),
-            apiBaseUrl: DEFAULT_API_BASE,
-            walletAddress: "",
-            keys: [],
-            warnings,
-        };
+    const raw = readPrivateConfigFile(configDir, warnings);
+    if (raw === null) {
+        return defaultEmptyLoadedConfig(warnings);
     }
     let data = null;
     try {
@@ -129,23 +276,11 @@ export function loadConfigFile(configDir = resolveConfigDir()) {
     }
     catch {
         warnings.push("Could not parse config.json.");
-        return {
-            config: defaultPluginConfig(),
-            apiBaseUrl: DEFAULT_API_BASE,
-            walletAddress: "",
-            keys: [],
-            warnings,
-        };
+        return defaultEmptyLoadedConfig(warnings);
     }
     if (!data) {
         warnings.push("config.json must be a JSON object.");
-        return {
-            config: defaultPluginConfig(),
-            apiBaseUrl: DEFAULT_API_BASE,
-            walletAddress: "",
-            keys: [],
-            warnings,
-        };
+        return defaultEmptyLoadedConfig(warnings);
     }
     const keys = [];
     const rawList = data.api_keys ?? data.apiKeys;
@@ -177,9 +312,6 @@ export function loadConfigFile(configDir = resolveConfigDir()) {
             const label = typeof item.label === "string" ? sanitizePlainText(item.label, 40) : "";
             keys.push({ id, label, key: keyVal });
         }
-    }
-    if (keys.length > 0) {
-        checkPrivateFileMode(filePath, warnings);
     }
     const rawBase = data.api_base_url ?? data.apiBaseUrl;
     const apiBaseUrl = typeof rawBase === "string" && rawBase.trim() ? rawBase.trim() : DEFAULT_API_BASE;
